@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Game launcher</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#163026">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Launcher">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:dark;--bg:#163026;--panel:#1f4134;--ink:#f3f1e8;--muted:#b8c7bd;--gold:#f2c94c;--bad:#ff8a7a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;
+  padding:calc(env(safe-area-inset-top) + 20px) calc(env(safe-area-inset-right) + 20px) calc(env(safe-area-inset-bottom) + 20px) calc(env(safe-area-inset-left) + 20px)}
+main{max-width:520px;margin:0 auto;display:grid;gap:16px}
+h1{font-size:32px;line-height:1.05;margin:8px 0 0}
+p{margin:0}
+.muted{color:var(--muted);font-size:14px}
+.card{background:var(--panel);border-radius:16px;padding:16px;display:grid;gap:10px}
+.row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.label{color:var(--muted);font-size:13px}
+.val{font-weight:600;overflow-wrap:anywhere}
+button{font:inherit;font-weight:600;border:0;border-radius:12px;min-height:48px;padding:0 18px;cursor:pointer;color:var(--bg);background:var(--gold)}
+button.ghost{background:transparent;color:var(--ink);border:1.5px solid #4f7564}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.btns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.btns .wide{grid-column:1/-1}
+label{display:grid;gap:4px;font-size:14px;color:var(--muted)}
+input{font:inherit;font-size:16px;color:var(--ink);background:#122820;border:1.5px solid #4f7564;border-radius:10px;min-height:44px;padding:0 12px;width:100%}
+.bar{height:8px;border-radius:4px;background:#122820;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--gold);transition:width .2s}
+#msg:empty{display:none}
+#msg.bad{color:var(--bad)}
+.badge{display:inline-block;background:var(--gold);color:var(--bg);font-size:12px;font-weight:700;border-radius:999px;padding:1px 8px;margin-left:6px}
+[hidden]{display:none!important}
+#player{position:fixed;inset:0;background:#000;z-index:10}
+#player iframe{border:0;width:100%;height:100%;display:block}
+#close{position:fixed;z-index:11;top:calc(env(safe-area-inset-top) + 6px);left:calc(env(safe-area-inset-left) + 6px);
+  min-height:36px;width:36px;padding:0;border-radius:50%;background:rgba(0,0,0,.45);color:#fff;font-size:20px;line-height:1}
+@media(prefers-reduced-motion:reduce){.bar i{transition:none}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Game launcher</h1>
+
+  <section id="home" class="card" hidden>
+    <div class="row"><span class="label">On this phone</span><span class="val" id="have">Nothing yet</span></div>
+    <div class="row"><span class="label">Latest on GitHub</span><span class="val" id="latest">Not checked</span></div>
+    <div id="prog" hidden><div class="bar"><i id="fill"></i></div><p class="muted" id="progtext"></p></div>
+    <p id="msg"></p>
+    <div class="btns">
+      <button id="play" class="wide" disabled>Play</button>
+      <button id="get" class="ghost">Get latest</button>
+      <button id="settingsBtn" class="ghost">Settings</button>
+    </div>
+  </section>
+
+  <section id="settings" class="card" hidden>
+    <p>This launcher downloads one file from your GitHub repo and keeps it on this phone, so it also plays offline.</p>
+    <form id="form" class="card" style="padding:0;background:none">
+      <label>Repository (owner/name)<input id="repo" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="owner/repo"></label>
+      <label>Branch<input id="branch" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="main"></label>
+      <label>File to play<input id="path" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="play-offline.html"></label>
+      <label>GitHub access key<input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…"></label>
+      <p class="muted">The key stays in this app on this phone and is only sent to api.github.com. Leave it blank to keep the saved one. Use a read-only key for this one repo.</p>
+      <div class="btns">
+        <button type="submit" class="wide">Save</button>
+        <button type="button" id="cancel" class="ghost">Back</button>
+        <button type="button" id="forget" class="ghost">Forget key</button>
+      </div>
+    </form>
+  </section>
+</main>
+
+<div id="player" hidden><iframe id="frame" title="Game" allow="fullscreen; autoplay; gamepad" allowfullscreen></iframe></div>
+<button id="close" aria-label="Back to launcher" hidden>×</button>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const DEFAULTS = { repo: 'benxia1/pvz-idk', branch: 'main', path: 'play-offline.html' };
+const KEY_CFG = 'launcher.cfg', KEY_TOKEN = 'launcher.token';
+let latestInfo = null, blobUrl = null;
+
+// ---------- storage ----------
+const store = {
+  get(k){ try { return localStorage.getItem(k); } catch { return null; } },
+  set(k,v){ try { localStorage.setItem(k,v); return true; } catch { return false; } },
+  del(k){ try { localStorage.removeItem(k); } catch {} }
+};
+function cfg(){ try { return { ...DEFAULTS, ...JSON.parse(store.get(KEY_CFG) || '{}') }; } catch { return { ...DEFAULTS }; } }
+const token = () => store.get(KEY_TOKEN) || '';
+
+function db(){
+  return new Promise((ok, fail) => {
+    const r = indexedDB.open('launcher', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('files');
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => fail(r.error);
+  });
+}
+async function dbGet(k){ const d = await db(); return new Promise((ok, fail) => { const q = d.transaction('files').objectStore('files').get(k); q.onsuccess = () => ok(q.result); q.onerror = () => fail(q.error); }); }
+async function dbPut(k, v){ const d = await db(); return new Promise((ok, fail) => { const t = d.transaction('files', 'readwrite'); t.objectStore('files').put(v, k); t.oncomplete = () => ok(); t.onerror = () => fail(t.error); }); }
+
+// ---------- GitHub ----------
+async function gh(path, accept){
+  const res = await fetch('https://api.github.com' + path, {
+    headers: { Authorization: 'Bearer ' + token(), Accept: accept || 'application/vnd.github+json' },
+    cache: 'no-store'
+  });
+  if (res.ok) return res;
+  if (res.status === 401) throw new Error('GitHub did not accept the access key. Check it in Settings, or make a new one.');
+  if (res.status === 403 || res.status === 429) throw new Error('GitHub refused the request. The key may not have read access to this repo, or you hit the hourly limit.');
+  if (res.status === 404) throw new Error('GitHub could not find that repo, branch or file. Check Settings, and that the key can read this repo.');
+  throw new Error('GitHub answered with error ' + res.status + '.');
+}
+const enc = s => s.split('/').map(encodeURIComponent).join('/');
+
+async function checkLatest(){
+  const c = cfg();
+  const res = await gh(`/repos/${enc(c.repo)}/commits?path=${encodeURIComponent(c.path)}&sha=${encodeURIComponent(c.branch)}&per_page=1`);
+  const list = await res.json();
+  if (!list.length) throw new Error('No commits found for ' + c.path + ' on ' + c.branch + '.');
+  const k = list[0];
+  latestInfo = { sha: k.sha, date: k.commit.committer.date, message: (k.commit.message || '').split('\n')[0] };
+  return latestInfo;
+}
+
+async function download(info){
+  const c = cfg();
+  const res = await gh(`/repos/${enc(c.repo)}/contents/${enc(c.path)}?ref=${info.sha}`, 'application/vnd.github.raw');
+  const total = +res.headers.get('Content-Length') || 0;
+  showProgress(0, total);
+  let blob;
+  if (res.body && res.body.getReader) {
+    const reader = res.body.getReader(), parts = []; let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value); got += value.length; showProgress(got, total);
+    }
+    blob = new Blob(parts, { type: 'text/html' });
+  } else {
+    blob = new Blob([await res.text()], { type: 'text/html' });
+  }
+  if (!blob.size) throw new Error('The downloaded file was empty.');
+  // Store the text as well as metadata; a string is the most reliable thing to keep in IndexedDB on older iPhones.
+  const html = await blob.text();
+  await dbPut('game', { ...info, repo: c.repo, path: c.path, size: blob.size, savedAt: new Date().toISOString(), html });
+}
+
+// ---------- UI ----------
+const fmtDate = iso => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const mb = n => (n / 1048576).toFixed(1) + ' MB';
+function say(text, bad){ const m = $('msg'); m.textContent = text || ''; m.className = bad ? 'bad' : 'muted'; }
+function showProgress(got, total){
+  $('prog').hidden = false;
+  $('fill').style.width = total ? Math.min(100, got / total * 100) + '%' : '40%';
+  $('progtext').textContent = total ? `${mb(got)} of ${mb(total)}` : `${mb(got)} received`;
+}
+
+async function refreshHave(){
+  let g = null;
+  try { g = await dbGet('game'); } catch {}
+  $('have').textContent = g ? `${fmtDate(g.date)} · ${g.sha.slice(0, 7)}` : 'Nothing yet';
+  $('play').disabled = !g;
+  return g;
+}
+function showLatest(info, have){
+  const same = have && info && have.sha === info.sha;
+  $('latest').textContent = info ? `${fmtDate(info.date)} · ${info.sha.slice(0, 7)}` : 'Not checked';
+  if (info && !same) $('latest').insertAdjacentHTML('beforeend', '<span class="badge">New</span>');
+  $('get').textContent = same ? 'Up to date' : 'Get latest';
+}
+
+function openSettings(){
+  const c = cfg();
+  $('repo').value = c.repo; $('branch').value = c.branch; $('path').value = c.path; $('token').value = '';
+  $('token').placeholder = token() ? 'Saved (leave blank to keep)' : 'github_pat_…';
+  $('cancel').hidden = !token(); $('forget').hidden = !token();
+  $('home').hidden = true; $('settings').hidden = false;
+}
+async function openHome(){
+  $('settings').hidden = true; $('home').hidden = false;
+  const have = await refreshHave();
+  if (!navigator.onLine) { showLatest(null, have); say(have ? 'Offline. You can still play the copy on this phone.' : 'Offline. Connect to download the game.'); return; }
+  try { say('Checking GitHub…'); const info = await checkLatest(); showLatest(info, have); say(''); }
+  catch (e) { showLatest(null, have); say(e.message, true); }
+}
+
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  const c = { repo: $('repo').value.trim() || DEFAULTS.repo, branch: $('branch').value.trim() || DEFAULTS.branch, path: $('path').value.trim().replace(/^\/+/, '') || DEFAULTS.path };
+  if (!/^[\w.-]+\/[\w.-]+$/.test(c.repo)) { $('repo').focus(); return; }
+  const t = $('token').value.trim();
+  if (!t && !token()) { $('token').focus(); return; }
+  store.set(KEY_CFG, JSON.stringify(c));
+  if (t && !store.set(KEY_TOKEN, t)) { alert('This browser would not save the key.'); return; }
+  $('token').value = '';
+  openHome();
+});
+$('cancel').addEventListener('click', openHome);
+$('forget').addEventListener('click', () => { store.del(KEY_TOKEN); openSettings(); });
+$('settingsBtn').addEventListener('click', openSettings);
+
+$('get').addEventListener('click', async () => {
+  const btn = $('get'); btn.disabled = true; $('play').disabled = true;
+  try {
+    say('Checking GitHub…');
+    const info = await checkLatest();
+    const have = await refreshHave();
+    if (have && have.sha === info.sha) { showLatest(info, have); say('You already have the latest version.'); return; }
+    say('Downloading…');
+    await download(info);
+    const now = await refreshHave(); showLatest(info, now);
+    say(`Updated: “${info.message}”`);
+  } catch (e) {
+    say(navigator.onLine ? e.message : 'Offline. Connect to get the latest version.', true);
+  } finally {
+    btn.disabled = false; $('prog').hidden = true; await refreshHave();
+  }
+});
+
+$('play').addEventListener('click', async () => {
+  const g = await dbGet('game').catch(() => null);
+  if (!g) return;
+  if (blobUrl) URL.revokeObjectURL(blobUrl);
+  // A blob: URL keeps this launcher's origin, so the game's saved progress stays put across updates.
+  blobUrl = URL.createObjectURL(new Blob([g.html], { type: 'text/html' }));
+  $('frame').src = blobUrl;
+  $('player').hidden = false; $('close').hidden = false;
+});
+$('close').addEventListener('click', () => {
+  $('frame').src = 'about:blank'; $('player').hidden = true; $('close').hidden = true;
+  if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
+});
+
+window.addEventListener('online', () => { if (!$('home').hidden) openHome(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+token() ? openHome() : openSettings();
+}
+</script>
+</body>
+</html>
